@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        val pref = getSharedPreferences("bridge", Context.MODE_PRIVATE)
+        val pref = getSharedPreferences("bridge", MODE_PRIVATE)
         val secret = findViewById<EditText>(R.id.secret)
         val port = findViewById<EditText>(R.id.port)
         val status = findViewById<TextView>(R.id.status)

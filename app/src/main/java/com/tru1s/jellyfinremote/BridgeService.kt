@@ -41,7 +41,7 @@ class BridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun sessionsJson(): String {
-        val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val msm = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
         val cn = ComponentName(this, NotifAccess::class.java)
         val controllers: List<MediaController> = try {
             msm.getActiveSessions(cn)
