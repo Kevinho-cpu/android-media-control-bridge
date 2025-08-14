@@ -1,0 +1,4 @@
+<network-security-config>
+    <!-- Permit cleartext on LAN during development; lock down later -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
