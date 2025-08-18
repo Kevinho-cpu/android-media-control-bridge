@@ -13,17 +13,24 @@ import kotlin.concurrent.thread
 
 /**
  * Minimal HTTP server with CORS + preflight support.
+ *
  * Control endpoints (POST):
  *   /play /pause /toggle /next /prev /seek?ms=120000 /volup /voldown
- * Debug endpoint (GET):
- *   /sessions  (returns JSON array)
+ *
+ * Info endpoints (GET; require X-Secret):
+ *   /sessions     -> JSON array (debug)
+ *   /nowplaying   -> JSON object { title, artist, album, positionMs, durationMs, ... }
+ *   /art          -> image/jpeg (current album art)
+ *
  * Requires header: X-Secret: <secret>  (NOT required for OPTIONS preflight)
  */
 class TinyHttpServer(
     private val port: Int,
     private val secret: String,
     private val handler: (cmd: String, argMs: Long?) -> Boolean,
-    private val sessionsProvider: (() -> String)? = null // <-- NEW
+    private val sessionsProvider: (() -> String)? = null,
+    private val nowPlayingProvider: (() -> String)? = null,
+    private val artProvider: (() -> ByteArray?)? = null
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -92,19 +99,36 @@ class TinyHttpServer(
 
             val (path, query) = url.split("?", limit = 2).let { it[0] to it.getOrNull(1) }
 
-            // Debug endpoint (GET /sessions) — requires secret
-            if (method == "GET" && path.equals("/sessions", ignoreCase = true)) {
+            // ----- GET info endpoints (require secret) -----
+            if (method == "GET") {
                 val xSecret = headers["x-secret"] ?: ""
                 if (xSecret != secret) { writeText(out, 401, "bad secret"); return }
-                val json = sessionsProvider?.invoke() ?: "[]"
-                writeJson(out, 200, json)
-                return
+
+                when {
+                    path.equals("/sessions", ignoreCase = true) -> {
+                        val json = sessionsProvider?.invoke() ?: "[]"
+                        writeJson(out, 200, json); return
+                    }
+                    path.equals("/nowplaying", ignoreCase = true) -> {
+                        val json = nowPlayingProvider?.invoke() ?: "{}"
+                        writeJson(out, 200, json); return
+                    }
+                    path.equals("/art", ignoreCase = true) -> {
+                        val bytes = artProvider?.invoke()
+                        if (bytes != null) {
+                            // pass the OutputStream, not the Socket
+                            writeBinary(out, s.getOutputStream(), 200, "image/jpeg", bytes)
+                        } else {
+                            writeText(out, 404, "no art")
+                        }
+                        return
+                    }
+                }
             }
 
-            // For control endpoints, enforce secret
+            // ----- Control endpoints (POST; require secret) -----
             val xSecret = headers["x-secret"] ?: ""
             if (xSecret != secret) { writeText(out, 401, "bad secret"); return }
-
             if (method != "POST") { writeText(out, 405, "method not allowed"); return }
 
             val params = parseQuery(query)
@@ -144,10 +168,11 @@ class TinyHttpServer(
     private fun writeText(out: PrintWriter, code: Int, body: String) {
         val bytes = body.toByteArray()
         writeCommon(out, code, when (code) {
-            200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 405 -> "Method Not Allowed"; else -> "OK"
+            200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; else -> "OK"
         }, listOf(
             "Content-Type" to "text/plain; charset=utf-8",
             "Content-Length" to bytes.size.toString(),
+            "Cache-Control" to "no-store",
             "Connection" to "close"
         ))
         out.print("\r\n")
@@ -160,6 +185,7 @@ class TinyHttpServer(
         writeCommon(out, code, if (code == 200) "OK" else "OK", listOf(
             "Content-Type" to "application/json; charset=utf-8",
             "Content-Length" to bytes.size.toString(),
+            "Cache-Control" to "no-store",
             "Connection" to "close"
         ))
         out.print("\r\n")
@@ -167,9 +193,23 @@ class TinyHttpServer(
         out.flush()
     }
 
+    private fun writeBinary(out: PrintWriter, raw: java.io.OutputStream, code: Int, mime: String, bytes: ByteArray) {
+        writeCommon(out, code, if (code == 200) "OK" else "OK", listOf(
+            "Content-Type" to mime,
+            "Content-Length" to bytes.size.toString(),
+            "Cache-Control" to "no-store",
+            "Connection" to "close"
+        ))
+        out.print("\r\n")
+        out.flush()
+        raw.write(bytes)
+        raw.flush()
+    }
+
     private fun writeNoContent(out: PrintWriter) {
         writeCommon(out, 204, "No Content", listOf(
             "Content-Length" to "0",
+            "Cache-Control" to "no-store",
             "Connection" to "close"
         ))
         out.print("\r\n")

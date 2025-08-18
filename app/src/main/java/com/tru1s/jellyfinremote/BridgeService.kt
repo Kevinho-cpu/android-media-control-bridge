@@ -4,16 +4,20 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
-import android.os.IBinder
-import androidx.core.app.NotificationCompat
-import android.content.ComponentName
-import android.util.Log
-import android.media.MediaMetadata
 import android.media.session.PlaybackState
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
 class BridgeService : Service() {
 
     private var server: TinyHttpServer? = null
@@ -22,11 +26,11 @@ class BridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotifChannel()
-        // Important: DO NOT call startForeground() here on Android 12+/target 34
+        // Do NOT call startForeground() here on Android 12+/target 34
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // It is now legal to enter foreground
+        // Safe to enter foreground now
         startForeground(1, buildNotif("Starting…"))
         startServerSafely()
         return START_STICKY
@@ -40,6 +44,9 @@ class BridgeService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // ---------- HTTP: JSON providers ----------
+
+    /** Debug: list active sessions as a JSON array */
     private fun sessionsJson(): String {
         val msm = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
         val cn = ComponentName(this, NotifAccess::class.java)
@@ -64,9 +71,20 @@ class BridgeService : Service() {
             val artist = c.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             """{"package":"${esc(c.packageName)}","state":"$stateStr","title":"${esc(title)}","artist":"${esc(artist)}"}"""
         }
-
         return "[${items.joinToString(",")}]"
     }
+
+    /** JSON for /nowplaying (serializes the map from BridgeIntrospector) */
+    private fun nowPlayingJson(): String {
+        val map = BridgeIntrospector.snapshotNowPlaying(this)
+        return JSONObject(map as Map<*, *>).toString()
+    }
+
+    /** Bytes for /art (JPEG), or null for 404 */
+    private fun artBytes(): ByteArray? = BridgeIntrospector.currentArt(this)
+
+    // ---------- Notification / service plumbing ----------
+
     private fun ensureNotifChannel() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
@@ -88,30 +106,32 @@ class BridgeService : Service() {
 
         server?.stop()
         server = TinyHttpServer(
-            currentPort,
-            secret,
-            handler = { cmd, argMs -> handleCmd(cmd, argMs) },
-            sessionsProvider = { sessionsJson() } // <-- NEW
+            port = currentPort,
+            secret = secret,
+            handler = ::handleCmd,
+            sessionsProvider = { sessionsJson() },
+            nowPlayingProvider = { nowPlayingJson() },   // NEW
+            artProvider = { artBytes() }                 // NEW
         ).also { it.start() }
 
         try {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .notify(1, buildNotif("HTTP on :$currentPort"))
         } catch (_: SecurityException) {
-            // On Android 13+ if notifications are restricted, don't crash.
+            // Android 13+ may block notifications; ignore
         }
     }
 
+    // ---------- Media controls ----------
+
     private fun handleCmd(cmd: String, argMs: Long?): Boolean {
         val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-
-        // Use our NotificationListener's ComponentName so Android returns sessions for this listener
         val cn = ComponentName(this, NotifAccess::class.java)
 
         val controllers: List<MediaController> = try {
             msm.getActiveSessions(cn)
         } catch (_: SecurityException) {
-            emptyList() // Notification access not granted yet
+            emptyList()
         }
 
         if (controllers.isEmpty()) {
@@ -119,7 +139,7 @@ class BridgeService : Service() {
             return false
         }
 
-        // Prefer a controller that is actually playing/paused (has playbackState)
+        // Prefer one with a playback state; else first available
         val controller = controllers.firstOrNull { it.playbackState != null } ?: controllers.first()
         val tc = controller.transportControls
 
@@ -128,7 +148,7 @@ class BridgeService : Service() {
             "pause" -> tc.pause()
             "toggle" -> {
                 val st = controller.playbackState
-                if (st != null && st.state == android.media.session.PlaybackState.STATE_PLAYING) tc.pause() else tc.play()
+                if (st != null && st.state == PlaybackState.STATE_PLAYING) tc.pause() else tc.play()
             }
             "next" -> tc.skipToNext()
             "prev" -> tc.skipToPrevious()
@@ -140,5 +160,60 @@ class BridgeService : Service() {
             else -> return false
         }
         return true
+    }
+}
+
+/** Reads current media info/art from the phone’s active MediaSession(s). */
+object BridgeIntrospector {
+    fun snapshotNowPlaying(ctx: Context): Map<String, Any?> {
+        val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val comp = ComponentName(ctx, NotifAccess::class.java)
+        val controllers = try { msm.getActiveSessions(comp) } catch (_: SecurityException) { emptyList<MediaController>() }
+
+        val mc = controllers.firstOrNull { it.playbackState?.state in
+                listOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_PAUSED)
+        } ?: controllers.firstOrNull()
+
+        val md = mc?.metadata
+        val st = mc?.playbackState
+        val posMs = st?.position ?: 0L
+        val durMs = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+
+        // app label (best-effort)
+        val label = try {
+            val pm = ctx.packageManager
+            val appInfo = mc?.packageName?.let { pm.getApplicationInfo(it, 0) }
+            if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else null
+        } catch (_: Exception) { null }
+
+        return mapOf(
+            "hasSession" to (mc != null),
+            "clientPackage" to mc?.packageName,
+            "clientLabel" to label,
+            "isPlaying" to (st?.state == PlaybackState.STATE_PLAYING),
+            "title" to md?.getString(MediaMetadata.METADATA_KEY_TITLE),
+            "artist" to (
+                    md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                        ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+                    ),
+            "album" to md?.getString(MediaMetadata.METADATA_KEY_ALBUM),
+            "durationMs" to durMs,
+            "positionMs" to posMs,
+            "volume" to mc?.playbackInfo?.currentVolume,
+            "maxVolume" to mc?.playbackInfo?.maxVolume
+        )
+    }
+
+    fun currentArt(ctx: Context): ByteArray? {
+        val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val comp = ComponentName(ctx, NotifAccess::class.java)
+        val mc = try { msm.getActiveSessions(comp).firstOrNull() } catch (_: SecurityException) { null }
+        val md = mc?.metadata ?: return null
+        val bmp: Bitmap = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: return null
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return out.toByteArray()
     }
 }
