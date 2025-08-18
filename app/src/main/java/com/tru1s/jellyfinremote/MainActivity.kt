@@ -19,7 +19,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.google.android.material.appbar.AppBarLayout
-
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
 
 class MainActivity : ComponentActivity() {
 
@@ -31,6 +32,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var logsAdapter: LogsAdapter
     private var settingSwitchProgrammatically = false
 
+    private enum class ServiceState { OFF, STARTING, ON }
+
+    /** Back-compat wrapper so existing Boolean call sites still compile */
+    private fun renderStatus(running: Boolean, endpoint: String?) {
+        renderStatus(if (running) ServiceState.ON else ServiceState.OFF, endpoint)
+    }
+
     private val busReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -41,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 UiBus.ACTION_STATUS -> {
                     val running = intent.getBooleanExtra(UiBus.EXTRA_RUNNING, false)
                     val endpoint = intent.getStringExtra(UiBus.EXTRA_ENDPOINT)
+                    // BridgeService will broadcast when fully running → map to ON/OFF here.
                     renderStatus(running, endpoint)
                 }
             }
@@ -63,9 +72,7 @@ class MainActivity : ComponentActivity() {
 
         logsAdapter = LogsAdapter(logs)
         logsRecycler.adapter = logsAdapter
-        logsRecycler.layoutManager = LinearLayoutManager(this).apply {
-            stackFromEnd = true
-        }
+        logsRecycler.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
 
         // Push the AppBar below the status bar
         ViewCompat.setOnApplyWindowInsetsListener(appBar) { v, insets ->
@@ -73,7 +80,6 @@ class MainActivity : ComponentActivity() {
             v.updatePadding(top = sysBars.top)
             insets
         }
-
         // Give the content a bottom inset for gesture nav bar when present
         ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
             val sysBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
@@ -81,9 +87,13 @@ class MainActivity : ComponentActivity() {
             insets
         }
 
+        // Ensure the chip has an icon we can tint programmatically
+        chipStatus.setChipIconResource(R.drawable.baseline_circle_24)
+        chipStatus.isChipIconVisible = true
+        chipStatus.chipIconTint = null // let our code tint the drawable itself
 
-        // Initial UI
-        renderStatus(false, null)
+        // Initial UI (red/off)
+        renderStatus(ServiceState.OFF, null)
 
         // Toggle starts/stops the service
         switchService.setOnCheckedChangeListener { _, isChecked ->
@@ -102,10 +112,8 @@ class MainActivity : ComponentActivity() {
                 addAction(UiBus.ACTION_STATUS)
             }
         )
-        // Ping current endpoint guess (until service reports the real one)
-        val pref = getSharedPreferences("bridge", MODE_PRIVATE)
-        val ip = Utils.currentIpAddress(this) ?: "0.0.0.0"
-        textEndpoint.text = "Endpoint: http://$ip:${pref.getInt("port", 8765)}"
+        // Pre-fill endpoint guess until service reports the real one
+        textEndpoint.text = "Endpoint: " + (endpointGuess() ?: "—")
     }
 
     override fun onStop() {
@@ -115,22 +123,55 @@ class MainActivity : ComponentActivity() {
 
     private fun startBridge() {
         addLog("Starting service…")
+        // Show STARTING immediately (green icon + “STARTING…” label)
+        renderStatus(ServiceState.STARTING, endpointGuess())
         ContextCompat.startForegroundService(this, Intent(this, BridgeService::class.java))
     }
 
     private fun stopBridge() {
         addLog("Stopping service…")
         stopService(Intent(this, BridgeService::class.java))
+        // Optimistically show OFF; BridgeService will also broadcast OFF when it stops.
+        renderStatus(ServiceState.OFF, null)
     }
 
-    private fun renderStatus(running: Boolean, endpoint: String?) {
-        chipStatus.text = if (running) "Service: ON" else "Service: OFF"
-        // If you added green_700/red_700 in colors.xml, you can tint the chip icon there.
+    private fun endpointGuess(): String? {
+        val pref = getSharedPreferences("bridge", MODE_PRIVATE)
+        val ip = Utils.currentIpAddress(this) ?: return null
+        val port = pref.getInt("port", 8765)
+        return "http://$ip:$port"
+    }
+
+    private fun tintStatusIcon(@androidx.annotation.ColorInt color: Int) {
+        val d = AppCompatResources.getDrawable(this, R.drawable.baseline_circle_24)?.mutate() ?: return
+        DrawableCompat.setTint(d, color)
+        chipStatus.chipIconTint = null // avoid double tint
+        chipStatus.chipIcon = d
+    }
+
+    private fun renderStatus(state: ServiceState, endpoint: String?) {
+        chipStatus.text = when (state) {
+            ServiceState.ON       -> "Service: ON"
+            ServiceState.STARTING -> "Service: STARTING…"
+            ServiceState.OFF      -> "Service: OFF"
+        }
+
+        // Icon tint: green for STARTING/ON, red for OFF
+        val colorRes = when (state) {
+            ServiceState.ON, ServiceState.STARTING -> R.color.green_700
+            ServiceState.OFF                       -> R.color.red_700
+        }
+        val color = ContextCompat.getColor(this, colorRes)
+        tintStatusIcon(color)
+
+        // Endpoint label
         textEndpoint.text = "Endpoint: " + (endpoint ?: "—")
-        // keep switch in sync without firing listener
-        if (switchService.isChecked != running) {
+
+        // Keep toggle in sync (checked for STARTING and ON)
+        val shouldBeChecked = state != ServiceState.OFF
+        if (switchService.isChecked != shouldBeChecked) {
             settingSwitchProgrammatically = true
-            switchService.isChecked = running
+            switchService.isChecked = shouldBeChecked
             settingSwitchProgrammatically = false
         }
     }
@@ -143,13 +184,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Minimal adapter for log lines
+/** Minimal adapter for log lines */
 private class LogsAdapter(private val items: List<String>) :
     RecyclerView.Adapter<LogsVH>() {
     override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): LogsVH {
-        val tv = TextView(parent.context).apply {
-            setPadding(16, 8, 16, 8)
-        }
+        val tv = TextView(parent.context).apply { setPadding(16, 8, 16, 8) }
         return LogsVH(tv)
     }
     override fun onBindViewHolder(holder: LogsVH, position: Int) {
