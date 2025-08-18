@@ -23,16 +23,26 @@ class BridgeService : Service() {
     private var server: TinyHttpServer? = null
     private var currentPort: Int = 8765
 
+    // ---------- Lifecycle ----------
+
     override fun onCreate() {
         super.onCreate()
         ensureNotifChannel()
+        UiBus.postLog(this, "BridgeService created")
         // Do NOT call startForeground() here on Android 12+/target 34
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Safe to enter foreground now
+        // Enter foreground and bring up the HTTP bridge
         startForeground(1, buildNotif("Starting…"))
         startServerSafely()
+
+        ServiceState.isRunning = true
+        val ip = Utils.currentIpAddress(this) ?: "0.0.0.0"
+        val endpoint = "http://$ip:$currentPort"
+        UiBus.postStatus(this, true, endpoint)
+        UiBus.postLog(this, "Service started at $endpoint")
+
         return START_STICKY
     }
 
@@ -40,6 +50,9 @@ class BridgeService : Service() {
         super.onDestroy()
         server?.stop()
         server = null
+        ServiceState.isRunning = false
+        UiBus.postLog(this, "BridgeService destroyed")
+        UiBus.postStatus(this, false, null)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -110,8 +123,8 @@ class BridgeService : Service() {
             secret = secret,
             handler = ::handleCmd,
             sessionsProvider = { sessionsJson() },
-            nowPlayingProvider = { nowPlayingJson() },   // NEW
-            artProvider = { artBytes() }                 // NEW
+            nowPlayingProvider = { nowPlayingJson() },
+            artProvider = { artBytes() }
         ).also { it.start() }
 
         try {
@@ -136,10 +149,10 @@ class BridgeService : Service() {
 
         if (controllers.isEmpty()) {
             Log.w("JFBridge", "No active media sessions. NotifAccess enabled=${NotifAccess.isEnabled(this)}")
+            UiBus.postLog(this, "No active media sessions for '$cmd'")
             return false
         }
 
-        // Prefer one with a playback state; else first available
         val controller = controllers.firstOrNull { it.playbackState != null } ?: controllers.first()
         val tc = controller.transportControls
 
@@ -159,6 +172,8 @@ class BridgeService : Service() {
                 .adjustVolume(android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             else -> return false
         }
+
+        UiBus.postLog(this, "Action: $cmd" + (argMs?.let { " ($it ms)" } ?: ""))
         return true
     }
 }
@@ -216,4 +231,9 @@ object BridgeIntrospector {
         bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
         return out.toByteArray()
     }
+}
+
+/** Minimal shared state flag so the Activity can reflect initial status. */
+object ServiceState {
+    @Volatile var isRunning: Boolean = false
 }
