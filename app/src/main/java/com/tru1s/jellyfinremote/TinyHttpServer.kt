@@ -15,7 +15,7 @@ import kotlin.concurrent.thread
  * Minimal HTTP server with CORS + preflight support.
  *
  * Control endpoints (POST):
- *   /play /pause /toggle /next /prev /seek?ms=120000 /volup /voldown
+ *   /play /pause /toggle /next /prev /seek?ms=120000 /volup /voldown /volume?index=50
  *
  * Info endpoints (GET; require X-Secret):
  *   /sessions     -> JSON array (debug)
@@ -141,6 +141,7 @@ class TinyHttpServer(
                 "/seek" -> handler("seek", params["ms"]?.toLongOrNull())
                 "/volup" -> handler("volup", null)
                 "/voldown" -> handler("voldown", null)
+                "/volume" -> handler("volume", params["index"]?.toLongOrNull())
                 else -> false
             }
 
