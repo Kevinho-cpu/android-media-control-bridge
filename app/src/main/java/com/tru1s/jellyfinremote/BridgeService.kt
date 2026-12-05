@@ -138,7 +138,28 @@ class BridgeService : Service() {
     // ---------- Media controls ----------
 
     private fun handleCmd(cmd: String, argMs: Long?): Boolean {
-        val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val music = android.media.AudioManager.STREAM_MUSIC
+
+        // Volume commands do NOT depend on an active media session and work with screen off.
+        when (cmd) {
+            "volume" -> {
+                val idx = (argMs ?: 0L).toInt().coerceIn(0, am.getStreamMaxVolume(music))
+                am.setStreamVolume(music, idx, 0)
+                UiBus.postLog(this, "Action: volume = $idx")
+                return true
+            }
+            "volup", "voldown" -> {
+                val cur = am.getStreamVolume(music)
+                val max = am.getStreamMaxVolume(music)
+                val next = if (cmd == "volup") (cur + 1).coerceAtMost(max) else (cur - 1).coerceAtLeast(0)
+                am.setStreamVolume(music, next, 0)
+                UiBus.postLog(this, "Action: $cmd $cur -> $next")
+                return true
+            }
+        }
+
+        val msm = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
         val cn = ComponentName(this, NotifAccess::class.java)
 
         val controllers: List<MediaController> = try {
@@ -166,10 +187,6 @@ class BridgeService : Service() {
             "next" -> tc.skipToNext()
             "prev" -> tc.skipToPrevious()
             "seek" -> tc.seekTo(argMs ?: 0L)
-            "volup" -> (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager)
-                .adjustVolume(android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
-            "voldown" -> (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager)
-                .adjustVolume(android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
             else -> return false
         }
 
