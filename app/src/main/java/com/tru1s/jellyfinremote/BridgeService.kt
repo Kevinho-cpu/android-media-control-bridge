@@ -7,11 +7,13 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.BatteryManager
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -93,6 +95,24 @@ class BridgeService : Service() {
         return JSONObject(map as Map<*, *>).toString()
     }
 
+    /** Battery snapshot for GET /battery. Uses the sticky ACTION_BATTERY_CHANGED intent. */
+    private fun batteryJson(): String {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val level = try { bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) } catch (_: Exception) { -1 }
+        val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        return JSONObject()
+            .put("level", level)
+            .put("scale", scale)
+            .put("charging", charging)
+            .put("plugged", plugged)
+            .toString()
+    }
+
     /** Bytes for /art (JPEG), or null for 404 */
     private fun artBytes(): ByteArray? = BridgeIntrospector.currentArt(this)
 
@@ -124,6 +144,7 @@ class BridgeService : Service() {
             handler = ::handleCmd,
             sessionsProvider = { sessionsJson() },
             nowPlayingProvider = { nowPlayingJson() },
+            batteryProvider = { batteryJson() },
             artProvider = { artBytes() }
         ).also { it.start() }
 

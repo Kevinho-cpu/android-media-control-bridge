@@ -77,6 +77,18 @@ Returns a JSON snapshot:
 ```
 
 ```
+GET /battery
+```
+
+Returns battery snapshot:
+
+```json
+{ "level": 78, "scale": 100, "charging": false, "plugged": 0 }
+```
+
+`level` is percent (`0..scale`); `-1` means unavailable. `plugged`: 0 none, 1 AC, 2 USB, 4 wireless.
+
+```
 GET /art
 ```
 

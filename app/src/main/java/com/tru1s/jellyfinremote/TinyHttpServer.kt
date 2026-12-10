@@ -20,6 +20,7 @@ import kotlin.concurrent.thread
  * Info endpoints (GET; require X-Secret):
  *   /sessions     -> JSON array (debug)
  *   /nowplaying   -> JSON object { title, artist, album, positionMs, durationMs, ... }
+ *   /battery      -> JSON object { level, scale, charging, plugged }
  *   /art          -> image/jpeg (current album art)
  *
  * Requires header: X-Secret: <secret>  (NOT required for OPTIONS preflight)
@@ -30,6 +31,7 @@ class TinyHttpServer(
     private val handler: (cmd: String, argMs: Long?) -> Boolean,
     private val sessionsProvider: (() -> String)? = null,
     private val nowPlayingProvider: (() -> String)? = null,
+    private val batteryProvider: (() -> String)? = null,
     private val artProvider: (() -> ByteArray?)? = null
 ) {
     private val running = AtomicBoolean(false)
@@ -111,6 +113,10 @@ class TinyHttpServer(
                     }
                     path.equals("/nowplaying", ignoreCase = true) -> {
                         val json = nowPlayingProvider?.invoke() ?: "{}"
+                        writeJson(out, 200, json); return
+                    }
+                    path.equals("/battery", ignoreCase = true) -> {
+                        val json = batteryProvider?.invoke() ?: "{\"level\":-1,\"scale\":100,\"charging\":false,\"plugged\":0}"
                         writeJson(out, 200, json); return
                     }
                     path.equals("/art", ignoreCase = true) -> {
