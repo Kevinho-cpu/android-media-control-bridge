@@ -16,6 +16,8 @@ import kotlin.concurrent.thread
  *
  * Control endpoints (POST):
  *   /play /pause /toggle /next /prev /seek?ms=120000 /volup /voldown /volume?index=50
+ *   optional &pkg=<package> on /play /pause /toggle /next /prev /seek to target a specific player
+ *   (default: prefer the session that is actually PLAYING)
  *
  * Info endpoints (GET; require X-Secret):
  *   /sessions     -> JSON array (debug)
@@ -28,7 +30,7 @@ import kotlin.concurrent.thread
 class TinyHttpServer(
     private val port: Int,
     private val secret: String,
-    private val handler: (cmd: String, argMs: Long?) -> Boolean,
+    private val handler: (cmd: String, argMs: Long?, pkg: String?) -> Boolean,
     private val sessionsProvider: (() -> String)? = null,
     private val nowPlayingProvider: (() -> String)? = null,
     private val batteryProvider: (() -> String)? = null,
@@ -138,16 +140,17 @@ class TinyHttpServer(
             if (method != "POST") { writeText(out, 405, "method not allowed"); return }
 
             val params = parseQuery(query)
+            val pkg = params["pkg"]
             val ok = when (path.lowercase(Locale.US)) {
-                "/play" -> handler("play", null)
-                "/pause" -> handler("pause", null)
-                "/toggle" -> handler("toggle", null)
-                "/next" -> handler("next", null)
-                "/prev" -> handler("prev", null)
-                "/seek" -> handler("seek", params["ms"]?.toLongOrNull())
-                "/volup" -> handler("volup", null)
-                "/voldown" -> handler("voldown", null)
-                "/volume" -> handler("volume", params["index"]?.toLongOrNull())
+                "/play" -> handler("play", null, pkg)
+                "/pause" -> handler("pause", null, pkg)
+                "/toggle" -> handler("toggle", null, pkg)
+                "/next" -> handler("next", null, pkg)
+                "/prev" -> handler("prev", null, pkg)
+                "/seek" -> handler("seek", params["ms"]?.toLongOrNull(), pkg)
+                "/volup" -> handler("volup", null, null)
+                "/voldown" -> handler("voldown", null, null)
+                "/volume" -> handler("volume", params["index"]?.toLongOrNull(), null)
                 else -> false
             }
 

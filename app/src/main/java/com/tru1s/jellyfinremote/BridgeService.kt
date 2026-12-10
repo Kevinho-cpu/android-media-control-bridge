@@ -158,7 +158,7 @@ class BridgeService : Service() {
 
     // ---------- Media controls ----------
 
-    private fun handleCmd(cmd: String, argMs: Long?): Boolean {
+    private fun handleCmd(cmd: String, argMs: Long?, pkg: String? = null): Boolean {
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         val music = android.media.AudioManager.STREAM_MUSIC
 
@@ -195,7 +195,12 @@ class BridgeService : Service() {
             return false
         }
 
-        val controller = controllers.firstOrNull { it.playbackState != null } ?: controllers.first()
+        val controller = SessionPicker.pick(controllers, pkg)
+            ?: run {
+                Log.w("JFBridge", "No usable media session for '$cmd' pkg=$pkg")
+                UiBus.postLog(this, "No usable session for '$cmd' (pkg=${pkg ?: "auto"})")
+                return false
+            }
         val tc = controller.transportControls
 
         when (cmd) {
@@ -216,6 +221,29 @@ class BridgeService : Service() {
     }
 }
 
+/**
+ * Picks which MediaSession to control/inspect.
+ *
+ * Order: explicit ?pkg=  >  STATE_PLAYING  >  STATE_BUFFERING  >  most recently updated
+ * (STOPPED/NONE sessions are last resort). Fixes "command went to the other player".
+ */
+object SessionPicker {
+    fun pick(list: List<MediaController>, pkg: String? = null): MediaController? {
+        if (list.isEmpty()) return null
+        if (!pkg.isNullOrBlank()) {
+            val byPkg = list.firstOrNull { it.packageName == pkg }
+            if (byPkg != null) return byPkg
+        }
+        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }?.let { return it }
+        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_BUFFERING }?.let { return it }
+        val alive = list.filter {
+            val s = it.playbackState?.state
+            s != null && s != PlaybackState.STATE_STOPPED && s != PlaybackState.STATE_NONE
+        }
+        return alive.maxByOrNull { it.playbackState?.lastPositionUpdateTime ?: 0L } ?: list.first()
+    }
+}
+
 /** Reads current media info/art from the phone’s active MediaSession(s). */
 object BridgeIntrospector {
     fun snapshotNowPlaying(ctx: Context): Map<String, Any?> {
@@ -223,9 +251,7 @@ object BridgeIntrospector {
         val comp = ComponentName(ctx, NotifAccess::class.java)
         val controllers = try { msm.getActiveSessions(comp) } catch (_: SecurityException) { emptyList<MediaController>() }
 
-        val mc = controllers.firstOrNull { it.playbackState?.state in
-                listOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_PAUSED)
-        } ?: controllers.firstOrNull()
+        val mc = SessionPicker.pick(controllers)
 
         val md = mc?.metadata
         val st = mc?.playbackState
@@ -260,7 +286,7 @@ object BridgeIntrospector {
     fun currentArt(ctx: Context): ByteArray? {
         val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         val comp = ComponentName(ctx, NotifAccess::class.java)
-        val mc = try { msm.getActiveSessions(comp).firstOrNull() } catch (_: SecurityException) { null }
+        val mc = try { SessionPicker.pick(msm.getActiveSessions(comp)) } catch (_: SecurityException) { null }
         val md = mc?.metadata ?: return null
         val bmp: Bitmap = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
