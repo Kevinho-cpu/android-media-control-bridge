@@ -231,18 +231,21 @@ class BridgeService : Service() {
  * one; scoring avoids sending commands to (or displaying) the wrong/hollow session.
  */
 object SessionPicker {
+    private fun real(s: String?): Boolean =
+        !s.isNullOrBlank() && s != "未知" && !s.equals("unknown", ignoreCase = true)
+
     private fun score(c: MediaController): Int {
-        var s = 50
-        when (c.playbackState?.state) {
-            PlaybackState.STATE_PLAYING -> s = 1000
-            PlaybackState.STATE_BUFFERING -> s = 800
-            PlaybackState.STATE_PAUSED -> s = 200
-            PlaybackState.STATE_STOPPED -> s = 100
-            else -> s = 50
+        var s = when (c.playbackState?.state) {
+            PlaybackState.STATE_PLAYING -> 1000
+            PlaybackState.STATE_BUFFERING -> 800
+            PlaybackState.STATE_PAUSED -> 200
+            PlaybackState.STATE_STOPPED -> 100
+            else -> 50
         }
         val md = c.metadata
-        if (!md?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()) s += 500
-        if (!md?.getString(MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()) s += 100
+        if (real(md?.getString(MediaMetadata.METADATA_KEY_TITLE))) s += 300
+        if ((md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L) > 0L) s += 400
+        if (real(md?.getString(MediaMetadata.METADATA_KEY_ARTIST))) s += 100
         return s
     }
 
