@@ -224,23 +224,37 @@ class BridgeService : Service() {
 /**
  * Picks which MediaSession to control/inspect.
  *
- * Order: explicit ?pkg=  >  STATE_PLAYING  >  STATE_BUFFERING  >  most recently updated
- * (STOPPED/NONE sessions are last resort). Fixes "command went to the other player".
+ * Explicit ?pkg= wins. Otherwise highest score wins:
+ *   PLAYING 1000 / BUFFERING 800 / has title +500 / PAUSED 200 / others 50,
+ *   ties broken by the most recently updated position.
+ * Rationale: stopped players keep a metadata-only session, stale players keep an empty
+ * one; scoring avoids sending commands to (or displaying) the wrong/hollow session.
  */
 object SessionPicker {
+    private fun score(c: MediaController): Int {
+        var s = 50
+        when (c.playbackState?.state) {
+            PlaybackState.STATE_PLAYING -> s = 1000
+            PlaybackState.STATE_BUFFERING -> s = 800
+            PlaybackState.STATE_PAUSED -> s = 200
+            PlaybackState.STATE_STOPPED -> s = 100
+            else -> s = 50
+        }
+        val md = c.metadata
+        if (!md?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()) s += 500
+        if (!md?.getString(MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()) s += 100
+        return s
+    }
+
     fun pick(list: List<MediaController>, pkg: String? = null): MediaController? {
         if (list.isEmpty()) return null
         if (!pkg.isNullOrBlank()) {
-            val byPkg = list.firstOrNull { it.packageName == pkg }
-            if (byPkg != null) return byPkg
+            list.firstOrNull { it.packageName == pkg }?.let { return it }
         }
-        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }?.let { return it }
-        list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_BUFFERING }?.let { return it }
-        val alive = list.filter {
-            val s = it.playbackState?.state
-            s != null && s != PlaybackState.STATE_STOPPED && s != PlaybackState.STATE_NONE
-        }
-        return alive.maxByOrNull { it.playbackState?.lastPositionUpdateTime ?: 0L } ?: list.first()
+        return list.maxWithOrNull(
+            compareBy<MediaController> { score(it) }
+                .thenBy { it.playbackState?.lastPositionUpdateTime ?: 0L }
+        )
     }
 }
 
@@ -277,7 +291,7 @@ object BridgeIntrospector {
                     ),
             "album" to md?.getString(MediaMetadata.METADATA_KEY_ALBUM),
             "durationMs" to durMs,
-            "positionMs" to posMs,
+            "positionMs" to posMs.coerceAtLeast(0L),
             "volume" to mc?.playbackInfo?.currentVolume,
             "maxVolume" to mc?.playbackInfo?.maxVolume
         )
