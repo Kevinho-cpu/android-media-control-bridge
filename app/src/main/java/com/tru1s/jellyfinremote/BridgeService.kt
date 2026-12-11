@@ -282,6 +282,12 @@ object BridgeIntrospector {
             if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else null
         } catch (_: Exception) { null }
 
+        // 系统流档位（STREAM_MUSIC）。Apple Music 会话自报的 volume/maxVolume 是 0..100 的
+        // 百分比，与系统档位（R4 实测 0..15）不同源，面板必须用这两个字段做读数与写入。
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val streamVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        val streamMax = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+
         return mapOf(
             "hasSession" to (mc != null),
             "clientPackage" to mc?.packageName,
@@ -296,7 +302,9 @@ object BridgeIntrospector {
             "durationMs" to durMs,
             "positionMs" to posMs.coerceAtLeast(0L),
             "volume" to mc?.playbackInfo?.currentVolume,
-            "maxVolume" to mc?.playbackInfo?.maxVolume
+            "maxVolume" to mc?.playbackInfo?.maxVolume,
+            "streamVolume" to streamVol,
+            "streamMaxVolume" to streamMax
         )
     }
 

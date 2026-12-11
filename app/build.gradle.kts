@@ -12,8 +12,8 @@ android {
         applicationId = "com.tru1s.jellyfinremote"
         minSdk = 30
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.2.2-session-picker"
+        versionCode = 6
+        versionName = "1.2.3-stream-volume"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
