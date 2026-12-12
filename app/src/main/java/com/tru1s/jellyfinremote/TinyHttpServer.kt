@@ -20,6 +20,10 @@ import kotlin.concurrent.thread
  *   optional &pkg=<package> on /play /pause /toggle /next /prev /seek to target a specific player
  *   (default: prefer the session that is actually PLAYING)
  *
+ * Launcher endpoints (POST; do not need an active media session):
+ *   /open?url=<encoded>   -> ACTION_VIEW, e.g. a music.apple.com song link
+ *   /search?q=<text>      -> ACTION_MEDIA_PLAY_FROM_SEARCH / ACTION_MEDIA_SEARCH
+ *
  * Info endpoints (GET; require X-Secret):
  *   /sessions     -> JSON array (debug)
  *   /nowplaying   -> JSON object { title, artist, album, positionMs, durationMs, ... }
@@ -35,7 +39,8 @@ class TinyHttpServer(
     private val sessionsProvider: (() -> String)? = null,
     private val nowPlayingProvider: (() -> String)? = null,
     private val batteryProvider: (() -> String)? = null,
-    private val artProvider: (() -> ByteArray?)? = null
+    private val artProvider: (() -> ByteArray?)? = null,
+    private val launcher: ((kind: String, value: String) -> Boolean)? = null
 ) {
     private val running = AtomicBoolean(false)
     private val tag = "BridgeHttp"
@@ -153,6 +158,9 @@ class TinyHttpServer(
                 "/volup" -> handler("volup", null, null)
                 "/voldown" -> handler("voldown", null, null)
                 "/volume" -> handler("volume", params["index"]?.toLongOrNull(), null)
+                // 启动类：不依赖当前媒体会话，纯粹把 intent 发给前台 App
+                "/open" -> launcher?.invoke("url", params["url"] ?: "") ?: false
+                "/search" -> launcher?.invoke("search", params["q"] ?: "") ?: false
                 else -> false
             }
 

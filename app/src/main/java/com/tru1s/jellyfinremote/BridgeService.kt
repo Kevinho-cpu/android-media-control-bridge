@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.app.SearchManager
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.MediaMetadata
@@ -145,7 +147,8 @@ class BridgeService : Service() {
             sessionsProvider = { sessionsJson() },
             nowPlayingProvider = { nowPlayingJson() },
             batteryProvider = { batteryJson() },
-            artProvider = { artBytes() }
+            artProvider = { artBytes() },
+            launcher = ::launchExternal
         ).also { it.start() }
 
         try {
@@ -157,6 +160,42 @@ class BridgeService : Service() {
     }
 
     // ---------- Media controls ----------
+
+    /**
+     * 启动类动作：把 intent 直接发给系统/App，不依赖当前有没有媒体会话。
+     *  - url    : ACTION_VIEW（music.apple.com 深链，manifest 已 AutoVerify 绑定到 Apple Music）
+     *  - search : ACTION_MEDIA_PLAY_FROM_SEARCH，指定 Apple Music 包名；失败退回 ACTION_MEDIA_SEARCH
+     */
+    private fun launchExternal(kind: String, value: String): Boolean {
+        val v = value.trim()
+        if (v.isEmpty()) return false
+        fun fire(intent: Intent): Boolean = try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Log.w("JFBridge", "launch $kind failed: ${e.message}")
+            false
+        }
+
+        val ok = when (kind) {
+            "url" -> fire(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+            else -> {
+                val am = "com.apple.android.music"
+                fire(Intent(Intent.ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    setPackage(am)
+                    putExtra(SearchManager.QUERY, v)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }) || fire(Intent(Intent.ACTION_MEDIA_SEARCH).apply {
+                    setPackage(am)
+                    putExtra(SearchManager.QUERY, v)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
+        }
+        UiBus.postLog(this, if (ok) "Action: $kind -> ${v.take(70)}" else "Action: $kind 启动失败 ${v.take(50)}")
+        return ok
+    }
 
     private fun handleCmd(cmd: String, argMs: Long?, pkg: String? = null): Boolean {
         val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager

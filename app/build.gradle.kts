@@ -12,8 +12,8 @@ android {
         applicationId = "com.tru1s.jellyfinremote"
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.2.4-request-log"
+        versionCode = 8
+        versionName = "1.2.5-launcher"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
