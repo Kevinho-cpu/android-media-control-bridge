@@ -164,7 +164,10 @@ class BridgeService : Service() {
     /**
      * 启动类动作：把 intent 直接发给系统/App，不依赖当前有没有媒体会话。
      *  - url    : ACTION_VIEW（music.apple.com 深链，manifest 已 AutoVerify 绑定到 Apple Music）
-     *  - search : ACTION_MEDIA_PLAY_FROM_SEARCH，指定 Apple Music 包名；失败退回 ACTION_MEDIA_SEARCH
+     *  - search : MEDIA_PLAY_FROM_SEARCH，指定 Apple Music 包名；失败退回 MEDIA_SEARCH
+     *
+     * 注意：compileSdk 36 的 android.jar 里已没有 Intent.ACTION_MEDIA_PLAY_FROM_SEARCH /
+     * ACTION_MEDIA_SEARCH 这两个常量（编译报 Unresolved reference），改用等值的字面量。
      */
     private fun launchExternal(kind: String, value: String): Boolean {
         val v = value.trim()
@@ -178,20 +181,21 @@ class BridgeService : Service() {
             false
         }
 
-        val ok = when (kind) {
-            "url" -> fire(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
-            else -> {
-                val am = "com.apple.android.music"
-                fire(Intent(Intent.ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                    setPackage(am)
-                    putExtra(SearchManager.QUERY, v)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }) || fire(Intent(Intent.ACTION_MEDIA_SEARCH).apply {
-                    setPackage(am)
-                    putExtra(SearchManager.QUERY, v)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+        val am = "com.apple.android.music"
+        val ok: Boolean = if (kind == "url") {
+            fire(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+        } else {
+            var done = false
+            for (action in arrayOf(
+                "android.media.action.MEDIA_PLAY_FROM_SEARCH",
+                "android.intent.action.MEDIA_SEARCH"
+            )) {
+                val i = Intent(action)
+                i.setPackage(am)
+                i.putExtra(SearchManager.QUERY, v)
+                if (fire(i)) { done = true; break }
             }
+            done
         }
         UiBus.postLog(this, if (ok) "Action: $kind -> ${v.take(70)}" else "Action: $kind 启动失败 ${v.take(50)}")
         return ok
