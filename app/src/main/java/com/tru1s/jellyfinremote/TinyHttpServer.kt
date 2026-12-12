@@ -1,5 +1,6 @@
 package com.tru1s.jellyfinremote
 
+import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintWriter
@@ -37,6 +38,7 @@ class TinyHttpServer(
     private val artProvider: (() -> ByteArray?)? = null
 ) {
     private val running = AtomicBoolean(false)
+    private val tag = "BridgeHttp"
     private var serverSocket: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
 
@@ -154,7 +156,16 @@ class TinyHttpServer(
                 else -> false
             }
 
-            if (ok) writeText(out, 200, "ok") else writeText(out, 400, "no active session")
+            // 控制端点日志：记录来源 IP + UA，用于定位「谁在改音量」
+            val client = s.inetAddress?.hostAddress ?: "?"
+            val ua = (headers["user-agent"] ?: "-").take(100)
+            if (ok) {
+                Log.i(tag, "POST $path?${query ?: ""} <- $client UA=$ua")
+                writeText(out, 200, "ok")
+            } else {
+                Log.w(tag, "POST $path?${query ?: ""} <- $client UA=$ua 失败")
+                writeText(out, 400, "no active session")
+            }
         }
     }
 
