@@ -161,6 +161,7 @@ class TinyHttpServer(
                 // 启动类：不依赖当前媒体会话，纯粹把 intent 发给前台 App
                 "/open" -> launcher?.invoke("url", params["url"] ?: "") ?: false
                 "/search" -> launcher?.invoke("search", params["q"] ?: "") ?: false
+                "/psearch" -> launcher?.invoke("psearch", params["q"] ?: "") ?: false
                 else -> false
             }
 

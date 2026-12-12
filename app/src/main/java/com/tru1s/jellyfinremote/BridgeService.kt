@@ -182,20 +182,45 @@ class BridgeService : Service() {
         }
 
         val am = "com.apple.android.music"
-        val ok: Boolean = if (kind == "url") {
-            fire(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
-        } else {
-            var done = false
-            for (action in arrayOf(
-                "android.media.action.MEDIA_PLAY_FROM_SEARCH",
-                "android.intent.action.MEDIA_SEARCH"
-            )) {
-                val i = Intent(action)
-                i.setPackage(am)
-                i.putExtra(SearchManager.QUERY, v)
-                if (fire(i)) { done = true; break }
+        val ok: Boolean = when (kind) {
+            "url" -> fire(Intent(Intent.ACTION_VIEW, Uri.parse(v)))
+            "psearch" -> {
+                // 走 MediaController：Apple Music 收到 playFromSearch 有可能自己搜并播，
+                // 比 intent 可靠（实测 ACTION_MEDIA_PLAY_FROM_SEARCH 被 App 忽略）
+                val msm = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
+                val cn = ComponentName(this, NotifAccess::class.java)
+                val controllers = try {
+                    msm.getActiveSessions(cn)
+                } catch (_: SecurityException) {
+                    emptyList()
+                }
+                val c = SessionPicker.pick(controllers, am)
+                if (c == null) {
+                    Log.w("JFBridge", "psearch: 没有可用的媒体会话")
+                    false
+                } else {
+                    try {
+                        c.transportControls.playFromSearch(v, null)
+                        true
+                    } catch (e: Exception) {
+                        Log.w("JFBridge", "playFromSearch 失败：${e.message}")
+                        false
+                    }
+                }
             }
-            done
+            else -> {
+                var done = false
+                for (action in arrayOf(
+                    "android.media.action.MEDIA_PLAY_FROM_SEARCH",
+                    "android.intent.action.MEDIA_SEARCH"
+                )) {
+                    val i = Intent(action)
+                    i.setPackage(am)
+                    i.putExtra(SearchManager.QUERY, v)
+                    if (fire(i)) { done = true; break }
+                }
+                done
+            }
         }
         UiBus.postLog(this, if (ok) "Action: $kind -> ${v.take(70)}" else "Action: $kind 启动失败 ${v.take(50)}")
         return ok
